@@ -149,8 +149,9 @@ def main():
             if mw._tts: mw._tts.speak(reply)
             return reply
 
-        start_embedded_server(on_phone_command, host="0.0.0.0", port=8000)
-        print("  Embedded server started on port 8000.")
+        server_host = os.environ.get("ALFREDX_SERVER_HOST", "127.0.0.1").strip() or "127.0.0.1"
+        start_embedded_server(on_phone_command, host=server_host, port=8000)
+        print(f"  Embedded server started on {server_host}:8000.")
     except Exception as e:
         print(f"  Embedded server not started: {e}")
 

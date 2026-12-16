@@ -9,6 +9,8 @@ echo   "I shall attend to it, Master."
 echo ========================================================
 echo.
 
+if /I not "%~1"=="--tunnel" goto :RUN_APP
+
 set "NGROK_EXE=%LOCALAPPDATA%\Microsoft\WinGet\Packages\Ngrok.Ngrok_Microsoft.Winget.Source_8wekyb3d8bbwe\ngrok.exe"
 if exist "%NGROK_EXE%" goto :CHECK_NGROK
 
