@@ -2,11 +2,18 @@
 
 ![Python application](https://github.com/MoghalPathan/Alfred-X-The-WayneCore-Assistant/actions/workflows/python-app.yml/badge.svg)
 
-AlfredX is an AI desktop assistant for Windows, built with Python and PyQt5. It combines a HUD-style interface, voice conversation, system control and bilingual (English/Turkish) support. The assistant is inspired by Alfred Pennyworth (DC Comics) and JARVIS (Marvel).
+**AlfredX** is a JARVIS-style AI desktop voice assistant for Windows, built with Python and PyQt5. It pairs a HUD-style interface and wake-word voice control with a Groq (Llama 3) streaming LLM, an offline Ollama fallback, persistent SQLite memory and a FastAPI + WebSocket mobile companion. Inspired by Alfred Pennyworth (DC Comics) and JARVIS (Marvel).
+
+- **Windows build:** [Download AlfredX v2.1.0](https://github.com/MoghalPathan/Alfred-X-The-WayneCore-Assistant/releases/latest) — `AlfredX_v2.1_Windows.zip`, no Python required
+- **Published paper:** [A Result Paper on ALFRED-X: The WayneCore Assistant](https://journals.mriindia.com/index.php/ijeecs/article/view/3395) — IJEECS Vol. 15, No. 1 (2026), pp. 21–26 · [DOI 10.65521/ijeecs.v15i1.3395](https://doi.org/10.65521/ijeecs.v15i1.3395)
+- **Portfolio case study:** [navedkorabu.vercel.app/projects/alfredx](https://navedkorabu.vercel.app/projects/alfredx)
+
+A final-year team project (team of 4) at S.B. Patil College of Engineering, Pune. **100+ commands** cover system control, media, files and reminders; anything else goes to the LLM. Answers stream to the HUD and are spoken with Edge-TTS, and multi-turn chat history and personal facts persist in SQLite across sessions.
 
 ## Table of Contents
 
 - [Features](#features)
+- [Publication](#publication)
 - [Installation](#installation)
 - [Usage](#usage)
 - [Command Reference](#command-reference)
@@ -25,7 +32,8 @@ AlfredX is an AI desktop assistant for Windows, built with Python and PyQt5. It 
 |---------|--------|
 | Voice input (speech-to-text) | Complete |
 | Voice output (text-to-speech) | Complete |
-| AI conversation (Groq / Llama 3) | Complete |
+| AI conversation (Groq / Llama 3, streaming) | Complete |
+| Offline fallback (Ollama) | Complete |
 | Bilingual support (English / Turkish, manual toggle) | Complete |
 | Voice and text login ("Winter Soldier Protocol") | Complete |
 | HUD-style interface | Complete |
@@ -36,6 +44,7 @@ AlfredX is an AI desktop assistant for Windows, built with Python and PyQt5. It 
 | Timers and reminders | Complete |
 | To-do list | Complete |
 | Mobile companion control | Complete |
+| Packaged Windows build (PyInstaller) | Complete |
 
 ### Authentication (Winter Soldier Protocol)
 
@@ -66,9 +75,10 @@ Volume up, down and mute; play, pause and skip tracks; Spotify integration.
 
 ### AI Conversation and Memory
 
-- Natural language understanding through the Groq API (Llama 3).
-- Multi-turn context retention.
-- Persistent memory of personal facts (name, birthday, favorite color and so on) stored in a local database.
+- Natural language understanding through the Groq API (Llama 3), streamed token by token with automatic retry on rate limits.
+- Offline fallback to a local Ollama model when Groq is unavailable.
+- Multi-turn context retention in SQLite.
+- Persistent memory of personal facts (name, birthday, favorite color and so on) stored in a local SQLite database.
 - Custom knowledge base ("Alfred Codex") built from reference documents.
 
 ### Interface
@@ -86,6 +96,19 @@ A companion web interface styled with the Waynecore HUD theme, powered by FastAP
 ### Additional Features
 
 System tray with background running, global hotkey (`Ctrl+Shift+A`), wake word detection ("Alfred" / "Hey Alfred"), timers and reminders, to-do list, unit conversion, calculator, and weather and news (optional API keys).
+
+---
+
+## Publication
+
+**A Result Paper on ALFRED-X: The WayneCore Assistant**
+
+*International Journal of Electrical, Electronics and Computer Systems (IJEECS)*, Vol. 15, No. 1 (2026), pp. 21–26. Published June 05, 2026.
+
+- Paper: [journals.mriindia.com/index.php/ijeecs/article/view/3395](https://journals.mriindia.com/index.php/ijeecs/article/view/3395)
+- DOI: [10.65521/ijeecs.v15i1.3395](https://doi.org/10.65521/ijeecs.v15i1.3395)
+
+The paper covers the first version of AlfredX — a modular GPT-based Python assistant built with Flask, SQLite, voice control, QR-code login, reminders and system/media automation. The assistant was later rebuilt with Groq Llama 3 and FastAPI, which is the version documented in this repository.
 
 ---
 
@@ -384,9 +407,11 @@ AlfredX/
 
 ## Author
 
-**Korabu Naved Arif**
+**Naved Korabu** (Korabu Naved Arif)
 
 - Final Year Computer Engineering Project, S.B. Patil College of Engineering, Pune
+- Portfolio: [navedkorabu.vercel.app](https://navedkorabu.vercel.app)
+- LinkedIn: [linkedin.com/in/korabu-naved](https://www.linkedin.com/in/korabu-naved/)
 - Email: navedmoghalpathan@proton.me
 - GitHub: [@MoghalPathan](https://github.com/MoghalPathan)
 
