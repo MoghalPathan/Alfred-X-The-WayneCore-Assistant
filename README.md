@@ -10,6 +10,8 @@
 
 A final-year team project (team of 4) at S.B. Patil College of Engineering, Pune. **100+ commands** cover system control, media, files and reminders; anything else goes to the LLM. Answers stream to the HUD and are spoken with Edge-TTS, and multi-turn chat history and personal facts persist in SQLite across sessions.
 
+[![AlfredX HUD](docs/main-hud.webp)](https://navedkorabu.vercel.app/projects/alfredx)
+
 ## Table of Contents
 
 - [Features](#features)
@@ -396,12 +398,11 @@ AlfredX/
 
 ## Screenshots
 
-<img width="960" height="540" alt="1" src="https://github.com/user-attachments/assets/43fb8ee2-f797-4e92-8c47-b32b138a1e04" />
-<img width="960" height="540" alt="2" src="https://github.com/user-attachments/assets/dae8f7d6-8b83-4aa7-b9aa-58dc75d9f187" />
-<img width="960" height="540" alt="3" src="https://github.com/user-attachments/assets/cec9e760-6174-41b0-98ca-fde43c7031bb" />
-<img width="960" height="540" alt="4" src="https://github.com/user-attachments/assets/c1ed11eb-2134-4f72-82ef-b8bf294f440e" />
-<img width="960" height="540" alt="5" src="https://github.com/user-attachments/assets/5e0e101a-e85b-4f9c-851c-2a8ea5a2fdc7" />
-<img width="960" height="540" alt="6" src="https://github.com/user-attachments/assets/489b6f6c-55fb-487b-95af-85acc4b2ad98" />
+| Main HUD — command interface, system resources and activity log | Voice recognition — listening for a spoken command with Edge-TTS replies |
+| --- | --- |
+| ![AlfredX main HUD](docs/main-hud.webp) | ![AlfredX voice recognition](docs/voice-command.webp) |
+| **System diagnostic** — live CPU, memory and network readout | **Offline fallback** — local Ollama answer when Groq is unavailable |
+| ![AlfredX system diagnostic](docs/system-diagnostic.webp) | ![AlfredX Ollama fallback](docs/ollama-fallback.webp) |
 
 ---
 
