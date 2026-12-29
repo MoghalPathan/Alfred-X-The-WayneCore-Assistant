@@ -29,6 +29,7 @@ from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from datetime import datetime, timedelta
 from pathlib import Path
+from urllib.parse import quote, quote_plus
 from config import (WEATHER_API_KEY, NEWS_API_KEY, GMAIL_ADDRESS, GMAIL_APP_PASSWORD,
                     SPOTIFY_CLIENT_ID, SPOTIFY_CLIENT_SECRET, SPOTIFY_REDIRECT_URI,
                     USER_DATA_DIR)
@@ -180,18 +181,18 @@ class CommandHandler:
 
         check_names = [
             "_check_poetry", "_check_time", "_check_date", "_check_reminder",
-            "_check_windows_settings","_check_email",
+            "_check_windows_settings", "_check_email",
             "_check_weather", "_check_news",
             "_check_spotify", "_check_local_music", "_check_youtube",
             "_check_open_website",
             "_check_open_folder", "_check_close_folder",
-            "_check_open_app", "_check_close_app",
-            "_check_web_search", "_check_wikipedia",
+            "_check_close_app",
+            "_check_web_search", "_check_calculator", "_check_dictionary",
+            "_check_wikipedia",
             "_check_volume", "_check_media",
             "_check_system_control", "_check_timer",
             "_check_ocr", "_check_screenshot",
-            "_check_todo", "_check_calculator", "_check_dictionary",
-            "_check_translate", 
+            "_check_todo", "_check_translate",
             "_check_internet_speed", "_check_process_list", "_check_kill_all",
             "_check_file_operations", "_check_file_search",
             "_check_scheduled_shutdown", "_check_disk_space",
@@ -208,6 +209,9 @@ class CommandHandler:
             "_check_typing_speed", "_check_color_picker",
             "_check_task_scheduler", "_check_smart_home",
             "_check_google_calendar",
+            # Catch-all app launcher must run last so "start timer",
+            # "start recording", "run speed test", etc. are not hijacked.
+            "_check_open_app",
         ]
 
         friendly = {
@@ -250,9 +254,13 @@ class CommandHandler:
             poems = json.loads(POETRY_FILE.read_text(encoding="utf-8"))
         except Exception:
             return True, "Poetry file not found, Master. Make sure data/naved_poetry.json exists."
+        if not isinstance(poems, list) or not poems:
+            return True, "No poems available, Master."
         try:
             state = json.loads(POETRY_STATE.read_text(encoding="utf-8"))
         except Exception:
+            state = {"index": -1}
+        if not isinstance(state, dict):
             state = {"index": -1}
         idx = (state.get("index", -1) + 1) % len(poems)
         POETRY_STATE.write_text(json.dumps({"index": idx}), encoding="utf-8")
@@ -319,13 +327,16 @@ class CommandHandler:
             minute = int(match2.group(3) or 0)
             period = (match2.group(4) or "").lower()
 
+            if minute > 59 or hour > 23 or (period and not 1 <= hour <= 12):
+                return True, "That time isn't valid, Master."
+
             if period == "pm" and hour < 12:
                 hour += 12
             elif period == "am" and hour == 12:
                 hour = 0
 
             now = datetime.now()
-            target = now.replace(hour=hour, minute=minute, second=0)
+            target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
             if target <= now:
                 target += timedelta(days=1)
 
@@ -349,6 +360,10 @@ class CommandHandler:
     def _start_reminder(self, seconds, task):
         def _alert():
             print(f"[Reminder] {task}")
+            for i, r in enumerate(self.reminders):
+                if r.get("task") == task:
+                    self.reminders.pop(i)
+                    break
             if self._reminder_callback:
                 try:
                     self._reminder_callback(task)
@@ -362,7 +377,7 @@ class CommandHandler:
             except Exception:
                 pass
         timer = threading.Timer(seconds, _alert)
-        timer.daemon = False
+        timer.daemon = True
         timer.start()
         self.timers.append(timer)
 
@@ -390,9 +405,9 @@ class CommandHandler:
                 ("ms-settings:personalization", "Personalization"),
             ("privacy settings", "privacy"):
                 ("ms-settings:privacy", "Privacy"),
-            ("update", "windows update", "check for updates"):
+            ("windows update", "check for updates", "check for update", "update settings"):
                 ("ms-settings:windowsupdate", "Windows Update"),
-            ("storage", "storage settings", "disk cleanup"):
+            ("storage settings", "disk cleanup", "open storage"):
                 ("ms-settings:storagesense", "Storage"),
             ("default apps", "default programs"):
                 ("ms-settings:defaultapps", "Default Apps"),
@@ -596,6 +611,14 @@ class CommandHandler:
             "whats playing", "spotify volume", "back spotify",
         ]
         if not any(k in cmd for k in spotify_keywords):
+            return False, ""
+
+        # Local-music phrases like "play songs" contain "play song" but are
+        # not Spotify commands unless Spotify is explicitly mentioned.
+        if "spotify" not in cmd and any(t in cmd for t in [
+            "play local music", "play my music", "play music from", "play music folder",
+            "local music", "play music", "play some music", "play songs", "play my songs",
+        ]):
             return False, ""
 
         # ── Helper: get active device ────────────────────────────
@@ -866,7 +889,7 @@ class CommandHandler:
     # ===================== MUSIC HELPERS =====================
     def _resolve_music_dir(self):
         candidates = [
-            os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "music"),
+            os.path.join(USER_DATA_DIR, "music"),
             os.path.join(os.path.expanduser("~"), "Music"),
             os.path.join(os.path.expanduser("~"), "Downloads"),
         ]
@@ -1048,9 +1071,9 @@ class CommandHandler:
                 result = int(result)
             return True, f"{pct:.0f}% of {val:.0f} = {result}"
 
-        calc_match = re.search(r"(?:calculate|calc|compute|solve|math)\s+([\d\s\+\-\*/\.\^\(\)]+)", cmd)
+        calc_match = re.search(r"(?:calculate|calc|compute|solve|math)\s+([\d\s\+\-\*/\.\^\(\)x]+)", cmd)
         if not calc_match:
-            calc_match = re.search(r"(?:what is|what's|whats)\s+([\d][\d\s\+\-\*/\.\^\(\)]*[\d\)])", cmd)
+            calc_match = re.search(r"(?:what is|what's|whats)\s+([\d][\d\s\+\-\*/\.\^\(\)x]*[\d\)])", cmd)
         if calc_match:
             expr = calc_match.group(1).strip()
             expr = expr.replace("^", "**").replace("x", "*")
@@ -1126,7 +1149,8 @@ class CommandHandler:
 
             try:
                 resp = requests.get(
-                    f"https://api.mymemory.translated.net/get?q={text}&langpair=en|{code}",
+                    "https://api.mymemory.translated.net/get",
+                    params={"q": text, "langpair": f"en|{code}"},
                     timeout=10
                 ).json()
                 translated = resp.get("responseData", {}).get("translatedText", "")
@@ -1563,9 +1587,13 @@ class CommandHandler:
             key = recall_match.group(1).strip().lower()
             if key in self.memories:
                 return True, f"{key.title()} is {self.memories[key]}, Master."
-            for k, v in self.memories.items():
-                if key in k or k in key:
-                    return True, f"{k.title()} is {v}, Master."
+            if len(key) >= 3:
+                for k, v in self.memories.items():
+                    if not k:
+                        continue
+                    if (re.search(rf"\b{re.escape(k)}\b", key) or
+                            re.search(rf"\b{re.escape(key)}\b", k)):
+                        return True, f"{k.title()} is {v}, Master."
 
         forget_match = re.search(r"forget\s+(?:about\s+)?(.+)", cmd)
         if forget_match:
@@ -1704,12 +1732,20 @@ class CommandHandler:
                 target_folder = folder
                 break
 
+        # Only handle close commands that are actually about folders/Explorer.
+        # Other "close <app>" commands must fall through to _check_close_app.
+        folder_keywords = ["folder", "folders", "directory", "directories",
+                           "explorer", "file explorer", "all windows", "windows"]
+        if not target_folder and not any(w in cmd for w in folder_keywords):
+            return False, ""
+
         if self.system == "Windows":
             if target_folder:
                 try:
+                    esc_folder = target_folder.replace("'", "''")
                     subprocess.run([
                         "powershell", "-Command",
-                        f'(New-Object -ComObject Shell.Application).Windows() | Where-Object {{ $_.LocationURL -like "*{target_folder}*" -or $_.LocationName -like "*{target_folder}*" }} | ForEach-Object {{ $_.Quit() }}'
+                        f"(New-Object -ComObject Shell.Application).Windows() | Where-Object {{ $_.LocationURL -like '*{esc_folder}*' -or $_.LocationName -like '*{esc_folder}*' }} | ForEach-Object {{ $_.Quit() }}"
                     ], capture_output=True, timeout=10)
                     return True, f"Closing {target_folder} window, Master."
                 except Exception:
@@ -1729,17 +1765,18 @@ class CommandHandler:
             if m:
                 name = m.group(1).strip()
                 if name and name not in ["it", "that", "this", "the"]:
+                    esc_name = name.replace("'", "''")
                     try:
                         subprocess.run([
                             "powershell", "-Command",
-                            f'(New-Object -ComObject Shell.Application).Windows() | Where-Object {{ $_.LocationURL -like "*{name}*" -or $_.LocationName -like "*{name}*" }} | ForEach-Object {{ $_.Quit() }}'
+                            f"(New-Object -ComObject Shell.Application).Windows() | Where-Object {{ $_.LocationURL -like '*{esc_name}*' -or $_.LocationName -like '*{esc_name}*' }} | ForEach-Object {{ $_.Quit() }}"
                         ], capture_output=True, timeout=10)
                     except Exception:
                         pass
                     try:
                         subprocess.run([
                             "powershell", "-Command",
-                            f'Get-Process | Where-Object {{$_.MainWindowTitle -like "*{name}*"}} | ForEach-Object {{ $_.CloseMainWindow() | Out-Null }}'
+                            f"Get-Process | Where-Object {{$_.MainWindowTitle -like '*{esc_name}*'}} | ForEach-Object {{ $_.CloseMainWindow() | Out-Null }}"
                         ], capture_output=True, timeout=10)
                     except Exception:
                         pass
@@ -1808,6 +1845,10 @@ class CommandHandler:
         for prefix in ["folder ", "file ", "directory "]:
             if clean_name.lower().startswith(prefix):
                 clean_name = clean_name[len(prefix):]
+        clean_name = clean_name.strip()
+        if not clean_name:
+            return None
+        clean_name = glob.escape(clean_name)
 
         search_dirs = [
             os.path.join(os.path.expanduser("~"), d)
@@ -1837,6 +1878,14 @@ class CommandHandler:
 
     # ===================== APP KILLER =====================
     def _check_close_app(self, cmd):
+        # Leave bulk-close requests to _check_kill_all's safety response and
+        # recording-control phrases to _check_screen_record.
+        if any(t in cmd for t in ["kill all", "close all apps", "close all programs",
+                                  "terminate all", "close everything", "kill all background",
+                                  "stop recording", "end recording", "finish recording",
+                                  "start recording", "record screen", "screen record",
+                                  "begin recording", "record my screen"]):
+            return False, ""
         for p in [r"close (.+)", r"kill (.+)", r"quit (.+)", r"exit (.+)",
                   r"terminate (.+)", r"end (.+)", r"(.+) kapat"]:
             m = re.search(p, cmd)
@@ -1874,17 +1923,18 @@ class CommandHandler:
                     return True, f"Terminated {killed} {app} process(es)."
 
                 if self.system == "Windows":
+                    esc_app = app.replace("'", "''")
                     try:
                         subprocess.run([
                             "powershell", "-Command",
-                            f'(New-Object -ComObject Shell.Application).Windows() | Where-Object {{ $_.LocationName -like "*{app}*" -or $_.LocationURL -like "*{app}*" }} | ForEach-Object {{ $_.Quit() }}'
+                            f"(New-Object -ComObject Shell.Application).Windows() | Where-Object {{ $_.LocationName -like '*{esc_app}*' -or $_.LocationURL -like '*{esc_app}*' }} | ForEach-Object {{ $_.Quit() }}"
                         ], capture_output=True, text=True, timeout=10)
                     except Exception:
                         pass
                     try:
                         result = subprocess.run(
                             ["powershell", "-Command",
-                             f'Get-Process | Where-Object {{$_.MainWindowTitle -like "*{app}*"}} | ForEach-Object {{ $_.CloseMainWindow() }}'],
+                             f"Get-Process | Where-Object {{$_.MainWindowTitle -like '*{esc_app}*'}} | ForEach-Object {{ $_.CloseMainWindow() }}"],
                             capture_output=True, text=True, timeout=10
                         )
                         if "True" in result.stdout:
@@ -1924,7 +1974,7 @@ class CommandHandler:
         if not any(cmd.startswith(t) for t in triggers):
             return False, ""
         if not WIKI_AVAILABLE:
-            return True, "Need wikipedia library."
+            return False, ""
 
         topic = cmd
         for prefix in triggers:
@@ -2055,15 +2105,16 @@ class CommandHandler:
             self._media_key(0xB3)
             return True, "Toggled playback, Master."
 
-        if any(t in cmd for t in ["resume music", "resume song", "unpause", "resume"]):
+        if any(t in cmd for t in ["resume music", "resume song", "resume playback", "unpause"]):
             if self._music_proc:
                 r = self._music_send({"action": "RESUME"})
                 return True, ("Resumed, Master." if r.get("ok") else r.get("error", "Resume failed, Master."))
             self._media_key(0xB3)
             return True, "Toggled playback, Master."
 
-        if any(t in cmd for t in ["next track", "next song", "skip song", "skip track",
-                                  "skip", "play next", "next one", "agla gaana"]):
+        if cmd.strip() == "skip" or any(t in cmd for t in [
+                "next track", "next song", "skip song", "skip track",
+                "play next", "next one", "agla gaana"]):
             if self._music_proc:
                 r = self._music_send({"action": "NEXT"})
                 if r.get("ok"):
@@ -2238,7 +2289,9 @@ class CommandHandler:
         )
 
     def _check_battery(self, cmd):
-        triggers = ["battery", "charge", "battery level", "how much battery", "battery status", "power"]
+        triggers = ["battery", "charge", "battery level", "how much battery",
+                    "battery status", "power status", "power level",
+                    "how much power", "power left", "power percentage"]
         if not any(t in cmd for t in triggers):
             return False, ""
         if not PSUTIL_AVAILABLE:
@@ -2310,7 +2363,8 @@ class CommandHandler:
             if text:
                 try:
                     if self.system == "Windows":
-                        subprocess.run(["powershell", "-Command", f"Set-Clipboard -Value '{text}'"],
+                        safe_text = text.replace("'", "''")
+                        subprocess.run(["powershell", "-Command", f"Set-Clipboard -Value '{safe_text}'"],
                                        capture_output=True)
                 except Exception:
                     pass
@@ -2369,6 +2423,9 @@ class CommandHandler:
 
     # ===================== FILE SEARCH =====================
     def _check_file_search(self, cmd):
+        # Don't let "where is my ip" / "where is my location" trigger a file scan.
+        if any(t in cmd for t in ["my ip", "ip address", "my location", "where am i"]):
+            return False, ""
         patterns = [
             r"find (?:files?|documents?) (?:named |called )?(.+?)(?:\s+(?:on|in)\s+(.+))?$",
             r"search (?:for )?(?:files?|documents?) (.+?)(?:\s+(?:on|in)\s+(.+))?$",
@@ -2559,7 +2616,7 @@ class CommandHandler:
             width, height = A4
             c.setFont("Helvetica", 12)
             y = height - 50
-            for line in content.split("\\n"):
+            for line in content.replace("\\n", "\n").splitlines() or [content]:
                 if y < 50:
                     c.showPage()
                     c.setFont("Helvetica", 12)
@@ -2574,7 +2631,7 @@ class CommandHandler:
             return True, f"PDF creation failed: {str(e)[:80]}"
 
     def _create_simple_pdf(self, filepath, text):
-        lines = text.split("\\n") if "\\n" in text else [text]
+        lines = text.replace("\\n", "\n").splitlines() or [text]
         stream_lines = []
         y = 750
         for line in lines:
@@ -2613,21 +2670,14 @@ class CommandHandler:
             message = wa_match.group(2).strip()
             try:
                 import pywhatkit
-                now = datetime.now()
-                hour = now.hour
-                minute = now.minute + 1
-                if minute >= 60:
-                    hour += 1
-                    minute -= 60
-                pywhatkit.sendwhatmsg(phone, message, hour, minute, wait_time=15)
+                send_at = datetime.now() + timedelta(minutes=1)
+                pywhatkit.sendwhatmsg(phone, message, send_at.hour, send_at.minute, wait_time=15)
                 return True, f"WhatsApp message scheduled to {phone}, Master."
             except ImportError:
-                encoded_msg = message.replace(" ", "%20")
-                webbrowser.open(f"https://wa.me/{phone}?text={encoded_msg}")
+                webbrowser.open(f"https://wa.me/{phone}?text={quote(message)}")
                 return True, f"Opening WhatsApp Web to send message to {phone}, Master."
             except Exception:
-                encoded_msg = message.replace(" ", "%20")
-                webbrowser.open(f"https://wa.me/{phone}?text={encoded_msg}")
+                webbrowser.open(f"https://wa.me/{phone}?text={quote(message)}")
                 return True, f"Opening WhatsApp Web to send to {phone}, Master."
 
         if any(t in cmd for t in ["open whatsapp", "launch whatsapp"]):
@@ -2642,13 +2692,13 @@ class CommandHandler:
         if dir_match:
             origin = dir_match.group(1).strip()
             dest = dir_match.group(2).strip()
-            webbrowser.open(f"https://www.google.com/maps/dir/{origin.replace(' ', '+')}/{dest.replace(' ', '+')}")
+            webbrowser.open(f"https://www.google.com/maps/dir/{quote_plus(origin)}/{quote_plus(dest)}")
             return True, f"Opening directions from {origin} to {dest}, Master."
 
         map_match = re.search(r"(?:show\s+)?(?:map|maps)\s+(?:of\s+|for\s+)?(.+)", cmd)
         if map_match:
             place = map_match.group(1).strip()
-            webbrowser.open(f"https://www.google.com/maps/search/{place.replace(' ', '+')}")
+            webbrowser.open(f"https://www.google.com/maps/search/{quote_plus(place)}")
             return True, f"Opening map of {place}, Master."
 
         nearby_match = re.search(r"(?:find|search|show|nearby)\s+(.+?)(?:\s+near\s+me|\s+nearby)", cmd)
@@ -2656,7 +2706,7 @@ class CommandHandler:
             nearby_match = re.search(r"nearby\s+(.+)", cmd)
         if nearby_match:
             query = nearby_match.group(1).strip()
-            webbrowser.open(f"https://www.google.com/maps/search/{query.replace(' ', '+')}+near+me")
+            webbrowser.open(f"https://www.google.com/maps/search/{quote_plus(query)}+near+me")
             return True, f"Searching for {query} nearby, Master."
 
         return False, ""

@@ -24,7 +24,8 @@ except ImportError:
 
 from config import (
     GROQ_API_KEY, GROQ_MODEL, MAX_TOKENS, TEMPERATURE,
-    LANGUAGES, AI_NAME, AI_TITLE, KNOWLEDGE_DIR
+    LANGUAGES, AI_NAME, AI_TITLE, KNOWLEDGE_DIR,
+    OLLAMA_MODEL, OLLAMA_BASE_URL
 )
 
 
@@ -37,8 +38,8 @@ class AIEngine:
         self.conversation_history = []
         self.knowledge_base = {}
         self.memory = None
-        self.ollama_model = "llama3.2:3b"
-        self.ollama_url = "http://localhost:11434/api/chat"
+        self.ollama_model = OLLAMA_MODEL
+        self.ollama_url = f"{OLLAMA_BASE_URL.rstrip('/')}/api/chat"
         self._online = True  # Set externally by MainWindow
         # Routing mode (what backend to use for chat)
         self.mode = (provider or mode or "auto").lower()
@@ -77,7 +78,7 @@ class AIEngine:
         try:
             requests.get("https://api.groq.com", timeout=2)
             return True
-        except:
+        except Exception:
             return False
 
     def set_language(self, lang_code):
@@ -93,8 +94,17 @@ class AIEngine:
         if self.knowledge_base:
             entries = []
             for cat, items in self.knowledge_base.items():
+                if isinstance(items, dict):
+                    items = [items]
+                if not isinstance(items, (list, tuple)):
+                    continue
                 for item in items:
-                    entries.append(f"[{cat}] {item.get('title','')}: {item.get('content','')}")
+                    if isinstance(item, dict):
+                        title = item.get("title", "")
+                        content = item.get("content", "")
+                    else:
+                        title, content = "", str(item)
+                    entries.append(f"[{cat}] {title}: {content}")
             if entries:
                 kb_context = "\n\nPrivate knowledge base:\n" + "\n".join(entries[:20])
 
@@ -131,99 +141,104 @@ class AIEngine:
             f"{kb_context}{mem_context}{memory_instructions}{safety_instructions}"
         )
 
+    def _record_turn(self, user_message, reply):
+        """Store a completed user/assistant exchange, keeping history bounded."""
+        self.conversation_history.append({"role": "user", "content": user_message})
+        self.conversation_history.append({"role": "assistant", "content": reply})
+        if len(self.conversation_history) > 40:
+            self.conversation_history = self.conversation_history[-40:]
+
     def chat(self, user_message):
         print(f"[AIEngine] >>> {user_message}")
-        # Force Ollama mode (even if Groq client exists)
-        if self.get_mode() == "ollama":
-            if self.memory:
-                self.memory.log_message("user", user_message, self.language)
-            ollama_reply = self._ollama_chat(user_message)
-            if ollama_reply:
-                if self.memory:
-                    self.memory.log_message("assistant", ollama_reply, self.language)
-                return ollama_reply
-            return "Ollama is not responding, Master. Please ensure it is running (ollama serve) and the model is pulled."
-
-        # Groq mode
-        if not self.client:
-            # No Groq client available — fallback to Ollama
-            ollama_reply = self._ollama_chat(user_message)
-            if ollama_reply:
-                if self.memory:
-                    self.memory.log_message("user", user_message, self.language)
-                    self.memory.log_message("assistant", ollama_reply, self.language)
-                return ollama_reply
-            return self._offline_response()
-
-        # Log to memory
         if self.memory:
             self.memory.log_message("user", user_message, self.language)
 
+        reply = None
+        mode = self.get_mode()
+
+        if mode == "ollama":
+            reply = self._ollama_chat(user_message)
+            if reply is None:
+                return ("Ollama is not responding, Master. Please ensure it is "
+                        "running (ollama serve) and the model is pulled.")
+        elif not self.client:
+            # No Groq client available — fallback to Ollama
+            reply = self._ollama_chat(user_message)
+            if reply is None:
+                return self._offline_response()
+        else:
+            try:
+                reply = self._groq_chat(user_message)
+            except Exception as e:
+                print(f"[AIEngine] [X] Groq failed: {e}")
+                # Fallback to Ollama
+                reply = self._ollama_chat(user_message)
+                if reply is None:
+                    err = str(e)
+                    if "rate_limit" in err.lower():
+                        return "I require a moment, Master. The channels are briefly congested."
+                    return f"Apologies Master, technical difficulty: {err[:120]}"
+
+        if reply is not None:
+            self._record_turn(user_message, reply)
+            if self.memory:
+                self.memory.log_message("assistant", reply, self.language)
+        return reply if reply is not None else ""
+
+    def _groq_chat(self, user_message):
+        """Send the conversation to Groq and return the cleaned reply."""
         messages = [
             {"role": "system", "content": self._build_system_prompt()}
-        ] + self.conversation_history[-20:]
+        ] + self.conversation_history[-20:] + [
+            {"role": "user", "content": user_message}
+        ]
 
-        try:
-            print(f"[AIEngine] Calling {GROQ_MODEL}...")
-            resp = self.client.chat.completions.create(
-                model=GROQ_MODEL, messages=messages,
-                max_tokens=MAX_TOKENS, temperature=TEMPERATURE
-            )
-            reply = resp.choices[0].message.content.strip()
-            print(f"[AIEngine] <<< {reply[:80]}...")
-
-            # Process memory tags
-            clean_reply = self._process_memory_tags(reply)
-
-            self.conversation_history.append({"role": "assistant", "content": clean_reply})
-
-            # Log to memory
-            if self.memory:
-                self.memory.log_message("assistant", clean_reply, self.language)
-
-            return clean_reply
-
-        except Exception as e:
-            print(f"[AIEngine] [X] Groq failed: {e}")
-            # Fallback to Ollama
-            ollama_reply = self._ollama_chat(user_message)
-            if ollama_reply:
-                return ollama_reply
-            err = str(e)
-            if "rate_limit" in err.lower():
-                return "I require a moment, Master. The channels are briefly congested."
-            return f"Apologies Master, technical difficulty: {err[:120]}"
+        print(f"[AIEngine] Calling {GROQ_MODEL}...")
+        resp = self.client.chat.completions.create(
+            model=GROQ_MODEL, messages=messages,
+            max_tokens=MAX_TOKENS, temperature=TEMPERATURE
+        )
+        reply = (resp.choices[0].message.content or "").strip()
+        if not reply:
+            raise ValueError("Empty response from Groq")
+        print(f"[AIEngine] <<< {reply[:80]}...")
+        return self._process_memory_tags(reply)
 
     def _process_memory_tags(self, text):
         """Extract and process [REMEMBER:...] and [FORGET:...] tags."""
-        if not self.memory:
+        if not text:
             return text
 
-        # Process REMEMBER tags (bracketed and unbracketed)
-        remember_pattern = r'\[REMEMBER:([^:]+):([^:]+):([^\]]+)\]'
-        remember_pattern2 = r'\bREMEMBER\s*:?\s*([^:]+):([^:]+):([^\n\r\]]+)'
-        for match in re.finditer(remember_pattern, text):
-            cat, key, value = match.group(1), match.group(2), match.group(3)
-            self.memory.remember(cat.strip(), key.strip(), value.strip())
-            print(f"[AIEngine] Remembered: {cat}/{key} = {value}")
+        bracket_remember = r'\[\s*REMEMBER\s*:\s*([^:\]]+?)\s*:\s*([^:\]]+?)\s*:\s*([^\]]+?)\s*\]'
+        bracket_forget = r'\[\s*FORGET\s*:\s*([^:\]]+?)\s*:\s*([^\]]+?)\s*\]'
+        plain_remember = r'(?<!\[)\bREMEMBER\s*:?\s*([^:\n\r\[\]]+):([^:\n\r\[\]]+):([^\n\r\[\]]+)'
 
-        for match in re.finditer(remember_pattern2, text, flags=re.IGNORECASE):
-            cat, key, value = match.group(1), match.group(2), match.group(3)
-            self.memory.remember(cat.strip(), key.strip(), value.strip())
-            print(f"[AIEngine] Remembered: {cat}/{key} = {value}")
+        if self.memory:
+            for match in re.finditer(bracket_remember, text, flags=re.IGNORECASE):
+                cat, key, value = match.group(1), match.group(2), match.group(3)
+                self.memory.remember(cat.strip(), key.strip(), value.strip())
+                print(f"[AIEngine] Remembered: {cat}/{key} = {value}")
+            for match in re.finditer(bracket_forget, text, flags=re.IGNORECASE):
+                cat, key = match.group(1), match.group(2)
+                self.memory.forget(cat.strip(), key.strip())
+                print(f"[AIEngine] Forgot: {cat}/{key}")
 
-        # Process FORGET tags
-        forget_pattern = r'\[FORGET:([^:]+):([^\]]+)\]'
-        for match in re.finditer(forget_pattern, text):
-            cat, key = match.group(1), match.group(2)
-            self.memory.forget(cat.strip(), key.strip())
-            print(f"[AIEngine] Forgot: {cat}/{key}")
+        # Strip bracketed tags first so the plain-text pattern cannot match
+        # them a second time.
+        clean = re.sub(bracket_remember, '', text, flags=re.IGNORECASE)
+        clean = re.sub(bracket_forget, '', clean, flags=re.IGNORECASE)
 
-        # Remove tags / internal markers from visible response
-        clean = re.sub(remember_pattern, '', text)
-        clean = re.sub(forget_pattern, '', clean)
-        clean = re.sub(remember_pattern2, '', clean, flags=re.IGNORECASE)
-        clean = re.sub(r'\bconversation_status\s*:?\s*[^\n\r]+', '', clean, flags=re.IGNORECASE)
+        if self.memory:
+            for match in re.finditer(plain_remember, clean, flags=re.IGNORECASE):
+                cat, key, value = match.group(1), match.group(2), match.group(3)
+                value = re.split(r'\s*\bconversation_status\b', value,
+                                 maxsplit=1, flags=re.IGNORECASE)[0]
+                if not value.strip():
+                    continue
+                self.memory.remember(cat.strip(), key.strip(), value.strip())
+                print(f"[AIEngine] Remembered: {cat}/{key} = {value}")
+        clean = re.sub(plain_remember, '', clean, flags=re.IGNORECASE)
+        clean = re.sub(r'\bconversation_status\s*:?\s*[^\n\r]*', '', clean, flags=re.IGNORECASE)
         return clean.strip()
 
     def _offline_response(self):
@@ -235,21 +250,23 @@ class AIEngine:
         """Offline fallback using local Ollama model."""
         try:
             import requests as req
+            messages = [
+                {"role": "system", "content": self._build_system_prompt()},
+            ] + self.conversation_history[-20:] + [
+                {"role": "user", "content": user_message},
+            ]
             payload = {
                 "model": self.ollama_model,
-                "messages": [
-                    {"role": "system", "content": self._build_system_prompt()},
-                    {"role": "user", "content": user_message}
-                ],
-                "stream": False
+                "messages": messages,
+                "stream": False,
+                "options": {"temperature": TEMPERATURE},
             }
             resp = req.post(self.ollama_url, json=payload, timeout=30)
             if resp.status_code == 200:
                 data = resp.json()
-                reply = data.get("message", {}).get("content", "").strip()
+                reply = (data.get("message") or {}).get("content", "").strip()
                 if reply:
                     clean_reply = self._process_memory_tags(reply)
-                    self.conversation_history.append({"role": "assistant", "content": clean_reply})
                     print(f"[AIEngine] <<< Ollama: {clean_reply[:80]}...")
                     return clean_reply
         except Exception as e:
@@ -270,7 +287,8 @@ class AIEngine:
                     pass
 
     def add_knowledge(self, category, title, content):
-        if category not in self.knowledge_base:
+        os.makedirs(KNOWLEDGE_DIR, exist_ok=True)
+        if category not in self.knowledge_base or not isinstance(self.knowledge_base[category], list):
             self.knowledge_base[category] = []
         self.knowledge_base[category].append({
             "title": title, "content": content,
